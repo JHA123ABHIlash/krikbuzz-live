@@ -5,6 +5,7 @@ import { db, migrate, ballsSince } from './db.js';
 import { attachHub, publish } from './hub.js';
 import { startSimulator } from './simulator.js';
 import { authRouter, migrateAuth, requireAuth } from './auth.js';
+import { migratePredictions, predictionsRouter, scoreOvers } from './predictions.js';
 
 const app = express();
 app.use(cors(), express.json());
@@ -28,6 +29,8 @@ app.get('/api/matches', async (_req, res) => {
   res.json({ matches: rows });
 });
 
+app.use('/api/matches', predictionsRouter);
+
 app.get('/api/matches/:id/balls', async (req, res) => {
   const since = Number(req.query.since ?? 0);
   if (!Number.isInteger(since) || since < 0) { res.status(400).json({ error: 'bad since' }); return; }
@@ -36,7 +39,9 @@ app.get('/api/matches/:id/balls', async (req, res) => {
 
 await migrate();
 await migrateAuth();
+await migratePredictions();
 const server = createServer(app);
 attachHub(server);
-startSimulator(publish);
+// broadcast first; scoring runs afterwards and never delays the live feed
+startSimulator(ball => { publish(ball); scoreOvers().catch(err => console.error('scoring', err)); });
 server.listen(Number(process.env.PORT) || 3000, () => console.log('listening'));
