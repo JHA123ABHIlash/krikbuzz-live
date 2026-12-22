@@ -1,0 +1,42 @@
+import express from 'express';
+import cors from 'cors';
+import { createServer } from 'node:http';
+import { db, migrate, ballsSince } from './db.js';
+import { attachHub, publish } from './hub.js';
+import { startSimulator } from './simulator.js';
+import { authRouter, migrateAuth, requireAuth } from './auth.js';
+
+const app = express();
+app.use(cors(), express.json());
+app.use('/api/auth', authRouter);
+app.get('/api/me', requireAuth, (_req, res) => { res.json({ user: res.locals.user }); });
+
+app.get('/api/health', (_req, res) => { res.json({ status: 'ok' }); });
+
+app.get('/api/matches', async (_req, res) => {
+  // score of the innings being played; since = last seq before that innings
+  const { rows } = await db.query(`
+    SELECT m.*, s.* FROM matches m LEFT JOIN LATERAL (
+      SELECT game_no, innings,
+        SUM(runs + extra_runs)::int AS runs,
+        COUNT(*) FILTER (WHERE wicket)::int AS wickets,
+        COUNT(*) FILTER (WHERE extra_type IS NULL)::int AS legal_balls,
+        MIN(seq) - 1 AS since
+      FROM balls WHERE match_id = m.id
+      GROUP BY game_no, innings ORDER BY game_no DESC, innings DESC LIMIT 1
+    ) s ON true`);
+  res.json({ matches: rows });
+});
+
+app.get('/api/matches/:id/balls', async (req, res) => {
+  const since = Number(req.query.since ?? 0);
+  if (!Number.isInteger(since) || since < 0) { res.status(400).json({ error: 'bad since' }); return; }
+  res.json({ balls: await ballsSince(req.params.id, since) });
+});
+
+await migrate();
+await migrateAuth();
+const server = createServer(app);
+attachHub(server);
+startSimulator(publish);
+server.listen(Number(process.env.PORT) || 3000, () => console.log('listening'));

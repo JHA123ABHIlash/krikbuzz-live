@@ -1,0 +1,12 @@
+:root { color-scheme: light dark; font-family: system-ui, sans-serif; }
+body { margin: 0; }
+main { max-width: 480px; margin: 0 auto; padding: 16px; }
+h1 { font-size: 1.4rem; margin: 0; }
+h2 { font-size: 1rem; }
+.status { opacity: .7; }
+.score { border: 1px solid #8886; border-radius: 12px; padding: 0 16px; }
+.total { font-size: 3rem; font-weight: 700; margin: 0; }
+ol { list-style: none; padding: 0; }
+li { display: flex; gap: 12px; align-items: center; padding: 8px 0; border-bottom: 1px solid #8883; }
+.mark { min-width: 44px; text-align: center; }
+.out { color: #e5484d; }
