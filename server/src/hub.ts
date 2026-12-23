@@ -26,6 +26,12 @@ export function publishChat(matchId: string, message: object) {
   for (const [ws, c] of clients) if (c.matchId === matchId && ws.readyState === WebSocket.OPEN) ws.send(data);
 }
 
+/** Any non-ball event (chat, commentary): sent straight to every open socket of the match. */
+export function publishEvent(matchId: string, payload: object) {
+  const data = JSON.stringify(payload);
+  for (const [ws, c] of clients) if (c.matchId === matchId && ws.readyState === WebSocket.OPEN) ws.send(data);
+}
+
 export function attachHub(server: Server) {
   const wss = new WebSocketServer({ server, path: '/ws' });
   wss.on('connection', async (ws, req) => {

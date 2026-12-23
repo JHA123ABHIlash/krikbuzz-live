@@ -30,3 +30,5 @@ tr.me { font-weight: 700; }
 .chatlog { max-height: 200px; overflow-y: auto; }
 .chatlog li { border-bottom: 1px solid #8883; overflow-wrap: anywhere; }
 .chatform { grid-template-columns: 1fr auto; margin-top: 8px; }
+.comm { display: block; font-size: .85rem; opacity: .75; }
+.chip { min-height: 36px; font-size: .8rem; padding: 4px 8px; }

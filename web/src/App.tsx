@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useState, type FormEvent } from 'react';
+import Ask from './Ask';
 import Chat, { type ChatMsg } from './Chat';
 import './index.css';
 
@@ -7,7 +8,7 @@ const BUCKETS = ['0-5', '6-10', '11+'];
 
 type Ball = {
   seq: number; game_no: number; innings: number; over_no: number; ball_no: number;
-  batter: string; bowler: string; runs: number; extra_type: string | null; extra_runs: number; wicket: boolean;
+  batter: string; bowler: string; runs: number; extra_type: string | null; extra_runs: number; wicket: boolean; commentary?: string | null;
 };
 type Auth = { token: string; user: { id: number; name: string; role: string } };
 type Pred = { game_no: number; innings: number; over: number; bucket: string; points: number | null };
@@ -53,6 +54,10 @@ function useLiveMatch() {
         ws.onopen = () => { setStatus('live'); loadChat(); };
         ws.onmessage = e => {
           const msg = JSON.parse(e.data);
+          if (msg.type === 'commentary') {
+            setBalls(old => old.map(b => (b.seq === msg.seq ? { ...b, commentary: msg.text } : b)));
+            return;
+          }
           if (msg.type === 'chat') {
             setChat(old => (old.some(m => m.id === msg.id) ? old : [...old.slice(-99), msg]));
             return;
@@ -270,6 +275,11 @@ export default function App() {
       </section>
 
       <section className="card">
+        <h2>Ask the match</h2>
+        <Ask token={auth?.token} />
+      </section>
+
+      <section className="card">
         <h2>Fan chat</h2>
         <Chat auth={auth} messages={chat} onLogout={logout} />
       </section>
@@ -281,7 +291,7 @@ export default function App() {
             {[...balls].reverse().map(b => (
               <li key={b.seq}>
                 <strong className={b.wicket ? 'mark out' : 'mark'}>{mark(b)}</strong>
-                <span>{b.over_no - 1}.{b.ball_no} {b.bowler} to {b.batter}</span>
+                <span>{b.over_no - 1}.{b.ball_no} {b.bowler} to {b.batter}{b.commentary && <em className="comm">{b.commentary}</em>}</span>
               </li>
             ))}
           </ol>
