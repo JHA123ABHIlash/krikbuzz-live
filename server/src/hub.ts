@@ -20,6 +20,12 @@ export function publish(ball: Ball) {
   }
 }
 
+/** Chat has no seq: it is sent straight to every open socket of the match. */
+export function publishChat(matchId: string, message: object) {
+  const data = JSON.stringify({ type: 'chat', ...message });
+  for (const [ws, c] of clients) if (c.matchId === matchId && ws.readyState === WebSocket.OPEN) ws.send(data);
+}
+
 export function attachHub(server: Server) {
   const wss = new WebSocketServer({ server, path: '/ws' });
   wss.on('connection', async (ws, req) => {

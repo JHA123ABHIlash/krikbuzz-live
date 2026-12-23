@@ -5,6 +5,7 @@ import { db, migrate, ballsSince } from './db.js';
 import { attachHub, publish } from './hub.js';
 import { startSimulator } from './simulator.js';
 import { authRouter, migrateAuth, requireAuth } from './auth.js';
+import { chatRouter, migrateChat } from './chat.js';
 import { migratePredictions, predictionsRouter, scoreOvers } from './predictions.js';
 
 const app = express();
@@ -30,6 +31,7 @@ app.get('/api/matches', async (_req, res) => {
 });
 
 app.use('/api/matches', predictionsRouter);
+app.use('/api/matches', chatRouter);
 
 app.get('/api/matches/:id/balls', async (req, res) => {
   const since = Number(req.query.since ?? 0);
@@ -40,6 +42,7 @@ app.get('/api/matches/:id/balls', async (req, res) => {
 await migrate();
 await migrateAuth();
 await migratePredictions();
+await migrateChat();
 const server = createServer(app);
 attachHub(server);
 // broadcast first; scoring runs afterwards and never delays the live feed

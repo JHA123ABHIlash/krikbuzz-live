@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useState, type FormEvent } from 'react';
+import Chat, { type ChatMsg } from './Chat';
 import './index.css';
 
 const API = import.meta.env.VITE_API_URL ?? 'http://localhost:3000';
@@ -23,12 +24,20 @@ function useLiveMatch() {
   const [balls, setBalls] = useState<Ball[]>([]); // current innings only
   const [teams, setTeams] = useState<string[]>([]);
   const [status, setStatus] = useState<'loading' | 'live' | 'reconnecting'>('loading');
+  const [chat, setChat] = useState<ChatMsg[]>([]);
 
   useEffect(() => {
     let ws: WebSocket | undefined;
     let timer: number | undefined;
     let stopped = false;
     let lastSeq: number | undefined;
+
+    async function loadChat() {
+      try {
+        const res = await fetch(`${API}/api/matches/demo/chat`);
+        if (res.ok) setChat((await res.json()).messages);
+      } catch { /* chat history is optional */ }
+    }
 
     async function connect() {
       try {
@@ -41,9 +50,13 @@ function useLiveMatch() {
         }
         if (stopped) return;
         ws = new WebSocket(`${API.replace(/^http/, 'ws')}/ws?matchId=demo&since=${lastSeq}`);
-        ws.onopen = () => setStatus('live');
+        ws.onopen = () => { setStatus('live'); loadChat(); };
         ws.onmessage = e => {
           const msg = JSON.parse(e.data);
+          if (msg.type === 'chat') {
+            setChat(old => (old.some(m => m.id === msg.id) ? old : [...old.slice(-99), msg]));
+            return;
+          }
           if (msg.type !== 'ball') return;
           lastSeq = msg.seq;
           setBalls(old => {
@@ -67,7 +80,7 @@ function useLiveMatch() {
     return () => { stopped = true; clearTimeout(timer); ws?.close(); };
   }, []);
 
-  return { balls, teams, status };
+  return { balls, teams, status, chat };
 }
 
 function AuthForm({ onAuth }: { onAuth: (a: Auth) => void }) {
@@ -209,7 +222,7 @@ function Leaderboard({ refreshKey, meId }: { refreshKey: string; meId?: number }
 }
 
 export default function App() {
-  const { balls, teams, status } = useLiveMatch();
+  const { balls, teams, status, chat } = useLiveMatch();
   const [auth, setAuth] = useState<Auth | null>(loadAuth);
 
   const save = (a: Auth) => { localStorage.setItem('kb_auth', JSON.stringify(a)); setAuth(a); };
@@ -254,6 +267,11 @@ export default function App() {
       <section className="card">
         <h2>Leaderboard</h2>
         <Leaderboard refreshKey={overKey} meId={auth?.user.id} />
+      </section>
+
+      <section className="card">
+        <h2>Fan chat</h2>
+        <Chat auth={auth} messages={chat} onLogout={logout} />
       </section>
 
       {last && (
