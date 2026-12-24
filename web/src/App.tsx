@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useState, type FormEvent } from 'react';
 import Ask from './Ask';
+import Summary, { type SummaryItem } from './Summary';
 import Chat, { type ChatMsg } from './Chat';
 import './index.css';
 
@@ -26,6 +27,7 @@ function useLiveMatch() {
   const [teams, setTeams] = useState<string[]>([]);
   const [status, setStatus] = useState<'loading' | 'live' | 'reconnecting'>('loading');
   const [chat, setChat] = useState<ChatMsg[]>([]);
+  const [summaries, setSummaries] = useState<SummaryItem[]>([]);
 
   useEffect(() => {
     let ws: WebSocket | undefined;
@@ -40,6 +42,13 @@ function useLiveMatch() {
       } catch { /* chat history is optional */ }
     }
 
+    async function loadSummaries() {
+      try {
+        const res = await fetch(`${API}/api/matches/demo/summary`);
+        if (res.ok) setSummaries((await res.json()).summaries);
+      } catch { /* summaries are optional */ }
+    }
+
     async function connect() {
       try {
         if (lastSeq === undefined) {
@@ -51,11 +60,16 @@ function useLiveMatch() {
         }
         if (stopped) return;
         ws = new WebSocket(`${API.replace(/^http/, 'ws')}/ws?matchId=demo&since=${lastSeq}`);
-        ws.onopen = () => { setStatus('live'); loadChat(); };
+        ws.onopen = () => { setStatus('live'); loadChat(); loadSummaries(); };
         ws.onmessage = e => {
           const msg = JSON.parse(e.data);
           if (msg.type === 'commentary') {
             setBalls(old => old.map(b => (b.seq === msg.seq ? { ...b, commentary: msg.text } : b)));
+            return;
+          }
+          if (msg.type === 'summary') {
+            setSummaries(old => [...old.filter(x => x.game_no === msg.game_no && x.innings !== msg.innings), msg]
+              .sort((a, b) => a.innings - b.innings));
             return;
           }
           if (msg.type === 'chat') {
@@ -85,7 +99,7 @@ function useLiveMatch() {
     return () => { stopped = true; clearTimeout(timer); ws?.close(); };
   }, []);
 
-  return { balls, teams, status, chat };
+  return { balls, teams, status, chat, summaries };
 }
 
 function AuthForm({ onAuth }: { onAuth: (a: Auth) => void }) {
@@ -227,7 +241,7 @@ function Leaderboard({ refreshKey, meId }: { refreshKey: string; meId?: number }
 }
 
 export default function App() {
-  const { balls, teams, status, chat } = useLiveMatch();
+  const { balls, teams, status, chat, summaries } = useLiveMatch();
   const [auth, setAuth] = useState<Auth | null>(loadAuth);
 
   const save = (a: Auth) => { localStorage.setItem('kb_auth', JSON.stringify(a)); setAuth(a); };
@@ -258,6 +272,8 @@ export default function App() {
           <p>Overs {Math.floor(legal / 6)}.{legal % 6} · Run rate {rate}</p>
         </section>
       )}
+
+      {summaries.length > 0 && <Summary items={summaries} />}
 
       <section className="card">
         <h2>Predict the next over</h2>

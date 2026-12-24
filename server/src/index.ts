@@ -5,6 +5,7 @@ import { db, migrate, ballsSince } from './db.js';
 import { attachHub, publish } from './hub.js';
 import { bowlOne, startSimulator } from './simulator.js';
 import { authRouter, migrateAuth, requireAdmin, requireAuth } from './auth.js';
+import { maybeSummarise, migrateSummaries, summaryRouter } from './summary.js';
 import { askRouter } from './ask.js';
 import { commentate } from './commentary.js';
 import { chatRouter, migrateChat } from './chat.js';
@@ -36,6 +37,7 @@ app.get('/api/matches', async (_req, res) => {
 app.use('/api/matches', predictionsRouter);
 app.use('/api/matches', chatRouter);
 app.use('/api/matches', askRouter);
+app.use('/api/matches', summaryRouter);
 
 app.get('/api/matches/:id/balls', async (req, res) => {
   const since = Number(req.query.since ?? 0);
@@ -57,10 +59,12 @@ await migrate();
 await migrateAuth();
 await migratePredictions();
 await migrateChat();
+await migrateSummaries();
 const server = createServer(app);
 attachHub(server);
 // broadcast first; scoring runs afterwards and never delays the live feed
 startSimulator(ball => { publish(ball); scoreOvers().catch(err => console.error('scoring', err));
   commentate(ball).catch(err => console.error('commentary', err));
+  maybeSummarise(ball).catch(err => console.error('summary', err));
 });
 server.listen(Number(process.env.PORT) || 3000, () => console.log('listening'));
