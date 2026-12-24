@@ -31,7 +31,7 @@ setInterval(() => {
 
 // ---- moderation: fast word list first, then the LLM for everything else
 const BAD = ['fuck', 'shit', 'bitch', 'bastard', 'asshole', 'dick', 'cunt', 'slut', 'whore',
-  'madarchod', 'behenchod', 'bhenchod', 'chutiya', 'gandu', 'harami', 'randi','f**k','f**','f***k'];
+  'madarchod', 'idiot', 'behenchod', 'bhenchod', 'chutiya', 'gandu', 'harami', 'randi','f**k','f**','f***k'];
   
 const norm = (t: string) => t
   .normalize('NFKD')
