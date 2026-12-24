@@ -3,8 +3,8 @@ import cors from 'cors';
 import { createServer } from 'node:http';
 import { db, migrate, ballsSince } from './db.js';
 import { attachHub, publish } from './hub.js';
-import { startSimulator } from './simulator.js';
-import { authRouter, migrateAuth, requireAuth } from './auth.js';
+import { bowlOne, startSimulator } from './simulator.js';
+import { authRouter, migrateAuth, requireAdmin, requireAuth } from './auth.js';
 import { askRouter } from './ask.js';
 import { commentate } from './commentary.js';
 import { chatRouter, migrateChat } from './chat.js';
@@ -41,6 +41,16 @@ app.get('/api/matches/:id/balls', async (req, res) => {
   const since = Number(req.query.since ?? 0);
   if (!Number.isInteger(since) || since < 0) { res.status(400).json({ error: 'bad since' }); return; }
   res.json({ balls: await ballsSince(req.params.id, since) });
+});
+
+// admin only: bowl the next ball(s) right now. Body: { "balls": 1-20 } (default 1)
+app.post('/api/matches/:id/simulate', requireAuth, requireAdmin, async (req, res) => {
+  if (req.params.id !== 'demo') { res.status(404).json({ error: 'Match not found' }); return; }
+  const n = req.body?.balls ?? 1;
+  if (!Number.isInteger(n) || n < 1 || n > 20) { res.status(400).json({ error: 'balls must be 1 to 20' }); return; }
+  const balls = [];
+  for (let i = 0; i < n; i++) balls.push(await bowlOne());
+  res.json({ balls });
 });
 
 await migrate();

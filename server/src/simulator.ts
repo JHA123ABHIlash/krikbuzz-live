@@ -52,22 +52,32 @@ export function nextBall(game: Ball[], last: Ball | undefined, rand = Math.rando
   };
 }
 
+let lock: Promise<unknown> = Promise.resolve();
+let publisher: ((ball: Ball) => void) | undefined;
+
+/** Bowls exactly one delivery. All callers (timer and admin simulate) queue here, so seq never collides. */
+export function bowlOne(): Promise<Ball> {
+  const run = lock.then(async () => {
+    const { rows: [last] } = await db.query<Ball>(
+      "SELECT * FROM balls WHERE match_id = 'demo' ORDER BY seq DESC LIMIT 1");
+    const { rows: game } = await db.query<Ball>(
+      "SELECT * FROM balls WHERE match_id = 'demo' AND game_no = $1 ORDER BY seq", [last?.game_no ?? 1]);
+    const ball = nextBall(game, last);
+    const cols = Object.keys(ball);
+    await db.query(
+      `INSERT INTO balls (${cols.join()}) VALUES (${cols.map((_, i) => `$${i + 1}`).join()})`,
+      Object.values(ball));
+    publisher?.(ball); // only after it is saved
+    return ball;
+  });
+  lock = run.catch(() => undefined);
+  return run;
+}
+
 export function startSimulator(publish: (ball: Ball) => void, delay = 2500) {
+  publisher = publish;
   async function tick() {
-    try {
-      const { rows: [last] } = await db.query<Ball>(
-        "SELECT * FROM balls WHERE match_id = 'demo' ORDER BY seq DESC LIMIT 1");
-      const { rows: game } = await db.query<Ball>(
-        "SELECT * FROM balls WHERE match_id = 'demo' AND game_no = $1 ORDER BY seq", [last?.game_no ?? 1]);
-      const ball = nextBall(game, last);
-      const cols = Object.keys(ball);
-      await db.query(
-        `INSERT INTO balls (${cols.join()}) VALUES (${cols.map((_, i) => `$${i + 1}`).join()})`,
-        Object.values(ball));
-      publish(ball); // only after it is saved
-    } catch (err) {
-      console.error('simulator', err);
-    }
+    try { await bowlOne(); } catch (err) { console.error('simulator', err); }
     setTimeout(tick, delay);
   }
   tick();
