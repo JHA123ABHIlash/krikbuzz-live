@@ -1,4 +1,6 @@
+import { randomUUID } from 'node:crypto';
 import { db } from './db.js';
+import { redis } from './redis.js';
 
 const team = (p: string) => Array.from({ length: 11 }, (_, i) => `${p} Batter ${i + 1}`);
 const XI = [team('Mumbai'), team('Pune')];
@@ -58,15 +60,28 @@ let publisher: ((ball: Ball) => void) | undefined;
 /** Bowls exactly one delivery. All callers (timer and admin simulate) queue here, so seq never collides. */
 export function bowlOne(): Promise<Ball> {
   const run = lock.then(async () => {
-    const { rows: [last] } = await db.query<Ball>(
-      "SELECT * FROM balls WHERE match_id = 'demo' ORDER BY seq DESC LIMIT 1");
-    const { rows: game } = await db.query<Ball>(
-      "SELECT * FROM balls WHERE match_id = 'demo' AND game_no = $1 ORDER BY seq", [last?.game_no ?? 1]);
-    const ball = nextBall(game, last);
-    const cols = Object.keys(ball);
-    await db.query(
-      `INSERT INTO balls (${cols.join()}) VALUES (${cols.map((_, i) => `$${i + 1}`).join()})`,
-      Object.values(ball));
+    // a database lock makes this safe even when several server instances bowl (timer on one, admin simulate on another)
+    const client = await db.connect();
+    let ball!: Ball;
+    try {
+      await client.query('BEGIN');
+      await client.query('SELECT pg_advisory_xact_lock(7001)');
+      const { rows: [last] } = await client.query<Ball>(
+        "SELECT * FROM balls WHERE match_id = 'demo' ORDER BY seq DESC LIMIT 1");
+      const { rows: game } = await client.query<Ball>(
+        "SELECT * FROM balls WHERE match_id = 'demo' AND game_no = $1 ORDER BY seq", [last?.game_no ?? 1]);
+      ball = nextBall(game, last);
+      const cols = Object.keys(ball);
+      await client.query(
+        `INSERT INTO balls (${cols.join()}) VALUES (${cols.map((_, i) => `$${i + 1}`).join()})`,
+        Object.values(ball));
+      await client.query('COMMIT');
+    } catch (err) {
+      await client.query('ROLLBACK').catch(() => undefined);
+      throw err;
+    } finally {
+      client.release();
+    }
     publisher?.(ball); // only after it is saved
     return ball;
   });
@@ -74,10 +89,33 @@ export function bowlOne(): Promise<Ball> {
   return run;
 }
 
+// Only one instance runs the timer. It holds a Redis key and renews it; if it dies the key expires and another takes over.
+const instanceId = randomUUID();
+let wasLeader = false;
+async function isLeader(): Promise<boolean> {
+  if (!redis) return true;
+  try {
+    const r = await redis.eval(
+      `if redis.call('get', KEYS[1]) == ARGV[1] then return redis.call('pexpire', KEYS[1], ARGV[2])
+       elseif redis.call('set', KEYS[1], ARGV[1], 'NX', 'PX', ARGV[2]) then return 1 else return 0 end`,
+      1, 'krik:sim-leader', instanceId, 8000);
+    const leader = r === 1;
+    if (leader !== wasLeader) console.log(leader ? 'simulator: this instance is the leader' : 'simulator: another instance is the leader');
+    wasLeader = leader;
+    return leader;
+  } catch (err){
+    // return true; // Redis down: keep the match alive (the database lock keeps the data correct)
+
+    console.error('simulator leader lock failed:', err);
+  wasLeader = false;
+  return false;
+  }
+}
+
 export function startSimulator(publish: (ball: Ball) => void, delay = 2500) {
   publisher = publish;
   async function tick() {
-    try { await bowlOne(); } catch (err) { console.error('simulator', err); }
+    try { if (await isLeader()) await bowlOne(); } catch (err) { console.error('simulator', err); }
     setTimeout(tick, delay);
   }
   tick();

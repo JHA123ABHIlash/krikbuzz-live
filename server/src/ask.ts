@@ -2,6 +2,7 @@ import { Router, type RequestHandler } from 'express';
 import { db } from './db.js';
 import { requireAuth } from './auth.js';
 import { llm, llmEnabled } from './llm.js';
+import { hit } from './limits.js';
 
 // The LLM only chooses WHICH question this is. Every number in the answer is computed here from stored balls.
 type Row = { innings: number; batter: string; bowler: string; runs: number; extra_type: string | null; extra_runs: number; wicket: boolean };
@@ -130,7 +131,6 @@ function answer(r: Route, rows: Row[], game: number, curInnings: number, teams: 
 }
 
 // 10 questions per minute per user (or IP when not logged in) protects the LLM quota
-const asked = new Map<string, number[]>();
 const optionalAuth: RequestHandler = (req, res, next) => { if (req.headers.authorization) requireAuth(req, res, next); else next(); };
 
 export const askRouter = Router();
@@ -141,10 +141,7 @@ askRouter.post('/:id/ask', optionalAuth, async (req, res) => {
   if (!question || question.length > 300) { res.status(400).json({ error: 'question must be 1 to 300 characters' }); return; }
 
   const key = res.locals.user ? `u${res.locals.user.id}` : `ip${req.ip}`;
-  const now = Date.now();
-  const times = (asked.get(key) ?? []).filter(t => now - t < 60_000);
-  if (times.length >= 10) { res.status(429).json({ error: 'Too many questions. Try again in a minute.' }); return; }
-  asked.set(key, [...times, now]);
+  if (await hit(`ask:${key}`, 10, 60_000)) { res.status(429).json({ error: 'Too many questions. Try again in a minute.' }); return; }
 
   const { rows: [match] } = await db.query('SELECT team_a, team_b FROM matches WHERE id = $1', [matchId]);
   if (!match) { res.status(404).json({ error: 'Match not found' }); return; }
