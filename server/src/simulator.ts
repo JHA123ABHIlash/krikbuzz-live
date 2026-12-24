@@ -112,11 +112,37 @@ async function isLeader(): Promise<boolean> {
   }
 }
 
-export function startSimulator(publish: (ball: Ball) => void, delay = 2500) {
+// export function startSimulator(publish: (ball: Ball) => void, delay = 2500) {
+//   publisher = publish;
+//   async function tick() {
+//     try { if (await isLeader()) await bowlOne(); } catch (err) { console.error('simulator', err); }
+//     setTimeout(tick, delay);
+//   }
+//   tick();
+// }
+
+
+export function startSimulator(publish: (ball: Ball) => void, delay = 2000) {
   publisher = publish;
+
+  let nextTick = Date.now();
+
   async function tick() {
-    try { if (await isLeader()) await bowlOne(); } catch (err) { console.error('simulator', err); }
-    setTimeout(tick, delay);
+    try {
+      if (await isLeader()) await bowlOne();
+    } catch (err) {
+      console.error('simulator', err);
+    }
+
+    nextTick += delay;
+    const wait = Math.max(0, nextTick - Date.now());
+
+    if (Date.now() - nextTick > delay) {
+      nextTick = Date.now();
+    }
+
+    setTimeout(tick, wait);
   }
+
   tick();
 }

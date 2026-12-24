@@ -21,6 +21,8 @@ export async function migrate() {
       commentary text,
       PRIMARY KEY (match_id, seq)
     );
+    ALTER TABLE balls
+ADD COLUMN IF NOT EXISTS created_at TIMESTAMPTZ NOT NULL DEFAULT NOW();
     INSERT INTO matches VALUES ('demo', 'Mumbai Mavericks', 'Pune Panthers') ON CONFLICT DO NOTHING;
   `);
 }
