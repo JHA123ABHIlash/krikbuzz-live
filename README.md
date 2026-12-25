@@ -1,9 +1,13 @@
-# Krikbuzz Live
+﻿# Krikbuzz Live
 
 A real-time cricket match centre. A simulator plays an always-live demo match (`demo`) and every ball is pushed to connected fans over WebSocket, with live predictions, a leaderboard, fan chat and AI features.
 
-**Live app:** TODO — add your deployed frontend URL
-**API:** https://krikbuzz-live-uoxv.onrender.com
+## Live Demo
+
+- **Frontend:** https://web-mu-blond-89.vercel.app/
+- **Backend API:** https://krikbuzz-live-uoxv.onrender.com
+- **Health Check:** https://krikbuzz-live-uoxv.onrender.com/api/health
+
 
 ## Features
 
