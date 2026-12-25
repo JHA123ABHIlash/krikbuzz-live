@@ -17,59 +17,197 @@ export async function migratePredictions() {
 }
 
 /** Scores every prediction whose over has finished: 10 exact, 3 for the neighbouring bucket, else 0. */
-export async function scoreOvers() {
+
+export async function scoreOvers(matchId?: string) {
   await db.query(`
-    UPDATE predictions p SET points = CASE
-      WHEN o.bi = CASE p.bucket WHEN '0-5' THEN 0 WHEN '6-10' THEN 1 ELSE 2 END THEN 10
-      WHEN abs(o.bi - CASE p.bucket WHEN '0-5' THEN 0 WHEN '6-10' THEN 1 ELSE 2 END) = 1 THEN 3
-      ELSE 0 END
-    FROM (
-      SELECT p2.id, CASE WHEN r.runs <= 5 THEN 0 WHEN r.runs <= 10 THEN 1 ELSE 2 END AS bi
-      FROM predictions p2
+    WITH prediction_status AS (
+      SELECT
+        p.id,
+        p.bucket,
+        COALESCE(o.runs, 0)::int AS over_runs,
+        COALESCE(o.n, 0)::int AS over_balls,
+        COALESCE(o.six_legal, false) AS six_legal,
+
+        (
+          EXISTS (
+            SELECT 1
+            FROM balls later
+            WHERE later.match_id = p.match_id
+              AND (
+                later.game_no > p.game_no
+                OR (
+                  later.game_no = p.game_no
+                  AND later.innings > p.innings
+                )
+              )
+          )
+          OR i.legal_balls >= 120
+          OR i.wickets >= 10
+          OR (
+            p.innings = 2
+            AND i.innings_runs > i.first_innings_runs
+          )
+        ) AS innings_ended
+
+      FROM predictions p
+
       CROSS JOIN LATERAL (
-        SELECT SUM(b.runs + b.extra_runs)::int AS runs, COUNT(*) AS n,
-               BOOL_OR(b.ball_no = 6 AND b.extra_type IS NULL) AS six_legal
+        SELECT
+          SUM(b.runs + b.extra_runs)::int AS runs,
+          COUNT(*)::int AS n,
+          BOOL_OR(b.ball_no = 6 AND b.extra_type IS NULL) AS six_legal
         FROM balls b
-        WHERE b.match_id = p2.match_id AND b.game_no = p2.game_no
-          AND b.innings = p2.innings AND b.over_no = p2.over_no) r
-      WHERE p2.points IS NULL AND r.n > 0 AND (r.six_legal OR EXISTS (
-        -- innings ended before the sixth legal ball
-        SELECT 1 FROM balls b2 WHERE b2.match_id = p2.match_id AND
-          (b2.game_no > p2.game_no OR (b2.game_no = p2.game_no AND b2.innings > p2.innings))))
-    ) o WHERE o.id = p.id`);
+        WHERE b.match_id = p.match_id
+          AND b.game_no = p.game_no
+          AND b.innings = p.innings
+          AND b.over_no = p.over_no
+      ) o
+
+      CROSS JOIN LATERAL (
+        SELECT
+          COUNT(*) FILTER (WHERE b.extra_type IS NULL)::int AS legal_balls,
+          COUNT(*) FILTER (WHERE b.wicket)::int AS wickets,
+          COALESCE(SUM(b.runs + b.extra_runs), 0)::int AS innings_runs,
+          COALESCE((
+            SELECT SUM(first.runs + first.extra_runs)
+            FROM balls first
+            WHERE first.match_id = p.match_id
+              AND first.game_no = p.game_no
+              AND first.innings = 1
+          ), 0)::int AS first_innings_runs
+        FROM balls b
+        WHERE b.match_id = p.match_id
+          AND b.game_no = p.game_no
+          AND b.innings = p.innings
+      ) i
+
+      WHERE p.points IS NULL
+  AND ($1::text IS NULL OR p.match_id = $1)
+    )
+
+    UPDATE predictions p
+    SET points = CASE
+      WHEN s.over_balls = 0 THEN 0
+      WHEN s.over_runs <= 5
+        THEN CASE p.bucket WHEN '0-5' THEN 10 WHEN '6-10' THEN 3 ELSE 0 END
+      WHEN s.over_runs <= 10
+        THEN CASE p.bucket WHEN '6-10' THEN 10 WHEN '0-5' THEN 3 ELSE 0 END
+      ELSE
+        CASE p.bucket WHEN '11+' THEN 10 WHEN '6-10' THEN 3 ELSE 0 END
+    END
+    FROM prediction_status s
+    WHERE p.id = s.id
+      AND (
+        s.six_legal
+        OR s.innings_ended
+      )
+  `, [matchId ?? null]);
 }
 
 export const predictionsRouter = Router();
 
+
 predictionsRouter.post('/:id/predictions', requireAuth, async (req, res) => {
   const matchId = req.params.id;
   const { innings, over, bucket } = req.body ?? {};
-  if (!Number.isInteger(innings) || innings < 1 || innings > 2 ||
-      !Number.isInteger(over) || over < 1 || over > 20 || !BUCKETS.includes(bucket)) {
-    res.status(400).json({ error: 'innings (1-2), over (1-20) and bucket (0-5, 6-10, 11+) required' });
+
+  if (
+    !Number.isInteger(innings) || innings < 1 || innings > 2 ||
+    !Number.isInteger(over) || over < 1 || over > 20 ||
+    !BUCKETS.includes(bucket)
+  ) {
+    res.status(400).json({
+      error: 'innings (1-2), over (1-20) and bucket (0-5, 6-10, 11+) required'
+    });
     return;
   }
-  const { rows: [match] } = await db.query('SELECT id FROM matches WHERE id = $1', [matchId]);
-  if (!match) { res.status(404).json({ error: 'Match not found' }); return; }
 
-  const { rows: [last] } = await db.query(
-    'SELECT game_no, innings FROM balls WHERE match_id = $1 ORDER BY seq DESC LIMIT 1', [matchId]);
-  const game = last?.game_no ?? 1;
-  if (innings < (last?.innings ?? 1)) { res.status(409).json({ error: 'That innings is finished' }); return; }
+  const client = await db.connect();
 
-  // one statement: the insert only happens if no ball of that over exists yet (the lock)
-  const { rows: [saved] } = await db.query(
-    `INSERT INTO predictions (match_id, user_id, game_no, innings, over_no, bucket)
-     SELECT $1, $2, $3, $4, $5, $6
-     WHERE NOT EXISTS (SELECT 1 FROM balls WHERE match_id = $1 AND game_no = $3 AND innings = $4 AND over_no = $5)
-     ON CONFLICT DO NOTHING RETURNING innings, over_no AS over, bucket`,
-    [matchId, res.locals.user.id, game, innings, over, bucket]);
-  if (saved) { res.status(201).json({ prediction: saved }); return; }
+  try {
+    await client.query('BEGIN');
 
-  const { rows: [mine] } = await db.query(
-    `SELECT 1 FROM predictions WHERE match_id = $1 AND user_id = $2 AND game_no = $3 AND innings = $4 AND over_no = $5`,
-    [matchId, res.locals.user.id, game, innings, over]);
-  res.status(409).json({ error: mine ? 'You already predicted this over' : 'This over has started, predictions are locked' });
+    // Use the same lock as the simulator.
+    await client.query('SELECT pg_advisory_xact_lock(7001)');
+
+    const { rows: [match] } = await client.query(
+      'SELECT id FROM matches WHERE id = $1',
+      [matchId]
+    );
+
+    if (!match) {
+      await client.query('ROLLBACK');
+      res.status(404).json({ error: 'Match not found' });
+      return;
+    }
+
+    // Read the latest ball only after acquiring the lock.
+    const { rows: [last] } = await client.query(
+      `SELECT game_no, innings
+       FROM balls
+       WHERE match_id = $1
+       ORDER BY seq DESC
+       LIMIT 1`,
+      [matchId]
+    );
+
+    const game = last?.game_no ?? 1;
+    const activeInnings = last?.innings ?? 1;
+
+    // Predictions are allowed only for the active innings.
+    if (innings !== activeInnings) {
+      await client.query('ROLLBACK');
+      res.status(409).json({
+        error: 'Predictions are allowed only for the active innings'
+      });
+      return;
+    }
+
+    const { rows: [saved] } = await client.query(
+      `INSERT INTO predictions
+        (match_id, user_id, game_no, innings, over_no, bucket)
+       SELECT $1, $2, $3, $4, $5, $6
+       WHERE NOT EXISTS (
+         SELECT 1 FROM balls
+         WHERE match_id = $1
+           AND game_no = $3
+           AND innings = $4
+           AND over_no = $5
+       )
+       ON CONFLICT DO NOTHING
+       RETURNING innings, over_no AS over, bucket`,
+      [matchId, res.locals.user.id, game, innings, over, bucket]
+    );
+
+    if (saved) {
+      await client.query('COMMIT');
+      res.status(201).json({ prediction: saved });
+      return;
+    }
+
+    const { rows: [mine] } = await client.query(
+      `SELECT 1 FROM predictions
+       WHERE match_id = $1
+         AND user_id = $2
+         AND game_no = $3
+         AND innings = $4
+         AND over_no = $5`,
+      [matchId, res.locals.user.id, game, innings, over]
+    );
+
+    await client.query('ROLLBACK');
+
+    res.status(409).json({
+      error: mine
+        ? 'You already predicted this over'
+        : 'This over has started, predictions are locked'
+    });
+  } catch (err) {
+    await client.query('ROLLBACK').catch(() => {});
+    throw err;
+  } finally {
+    client.release();
+  }
 });
 
 predictionsRouter.get('/:id/predictions', requireAuth, async (req, res) => {
