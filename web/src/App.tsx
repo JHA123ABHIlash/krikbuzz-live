@@ -141,54 +141,124 @@ function AuthForm({ onAuth }: { onAuth: (a: Auth) => void }) {
   );
 }
 
+
 function Predictions({ auth, last, onLogout }: { auth: Auth; last: Ball | undefined; onLogout: () => void }) {
   const [mine, setMine] = useState<Pred[]>([]);
   const [msg, setMsg] = useState('');
-  const headers = { authorization: `Bearer ${auth.token}`, 'content-type': 'application/json' };
+  const [saving, setSaving] = useState(false);
+
+  const headers = {
+    authorization: `Bearer ${auth.token}`,
+    'content-type': 'application/json',
+  };
+
   const overKey = last ? `${last.game_no}-${last.innings}-${last.over_no}` : '';
 
-  const loadMine = useCallback(async () => {
-    try {
-      const res = await fetch(`${API}/api/matches/demo/predictions`, { headers: { authorization: `Bearer ${auth.token}` } });
-      if (res.status === 401) { onLogout(); return; }
-      if (res.ok) setMine((await res.json()).predictions);
-    } catch { /* keep the old list */ }
-  }, [auth.token, onLogout]);
-
-  useEffect(() => { loadMine(); }, [loadMine, overKey]);
-
-  if (!last) return <p>Waiting for the match…</p>;
-  const over = last.over_no + 1;
-  const chosen = mine.find(p => p.game_no === last.game_no && p.innings === last.innings && p.over === over);
-
-  async function predict(bucket: string) {
-    setMsg('');
+  const fetchMine = useCallback(async (): Promise<Pred[] | null> => {
     try {
       const res = await fetch(`${API}/api/matches/demo/predictions`, {
-        method: 'POST', headers, body: JSON.stringify({ innings: last!.innings, over, bucket }),
+        headers: { authorization: `Bearer ${auth.token}` },
       });
-      if (res.status === 401) { onLogout(); return; }
+
+      if (res.status === 401) {
+        onLogout();
+        return null;
+      }
+
+      if (res.ok) return (await res.json()).predictions;
+    } catch {
+      // Preserve existing predictions on network failure.
+    }
+
+    return null;
+  }, [auth.token, onLogout]);
+
+  useEffect(() => {
+    let cancelled = false;
+
+    async function syncPredictions() {
+      const predictions = await fetchMine();
+      if (!cancelled && predictions !== null) setMine(predictions);
+    }
+
+    void syncPredictions();
+
+    return () => {
+      cancelled = true;
+    };
+  }, [fetchMine, overKey]);
+
+  if (!last) return <p>Waiting for the match…</p>;
+  const current = last;
+
+  const over = last.over_no + 1;
+  const chosen = mine.find(
+    p => p.game_no === last.game_no &&
+      p.innings === last.innings &&
+      p.over === over,
+  );
+
+  async function predict(bucket: string) {
+    if (saving || chosen) return;
+
+    setSaving(true);
+    setMsg('');
+
+    try {
+      const res = await fetch(`${API}/api/matches/demo/predictions`, {
+        method: 'POST',
+        headers,
+        body: JSON.stringify({
+          innings: current.innings,
+          over,
+          bucket,
+        }),
+      });
+
+      if (res.status === 401) {
+        onLogout();
+        return;
+      }
+
       const data = await res.json();
       setMsg(res.ok ? `Saved: ${bucket} runs in over ${over}` : data.error);
-      loadMine();
+
+      const predictions = await fetchMine();
+      if (predictions !== null) setMine(predictions);
     } catch {
       setMsg('Cannot reach the server. Please try again.');
+    } finally {
+      setSaving(false);
     }
   }
 
   return (
     <>
-      {over > 20 ? <p>No more overs to predict in this innings.</p> : (
-        <fieldset>
+      {over > 20 ? (
+        <p>No more overs to predict in this innings.</p>
+      ) : (
+        <fieldset disabled={saving || !!chosen}>
           <legend>How many runs in over {over}?</legend>
           <div className="buckets">
             {BUCKETS.map(b => (
-              <button key={b} aria-pressed={chosen?.bucket === b} disabled={!!chosen} onClick={() => predict(b)}>{b}</button>
+              <button
+                key={b}
+                type="button"
+                aria-pressed={chosen?.bucket === b}
+                disabled={saving || !!chosen}
+                onClick={() => predict(b)}
+              >
+                {saving ? 'Saving…' : b}
+              </button>
             ))}
           </div>
         </fieldset>
       )}
-      <p role="status">{msg || (chosen ? `Your pick for over ${over}: ${chosen.bucket}` : '')}</p>
+
+      <p role="status">
+        {msg || (chosen ? `Your pick for over ${over}: ${chosen.bucket}` : '')}
+      </p>
+
       {mine.length > 0 && (
         <ul className="plain">
           {mine.slice(0, 5).map(p => (

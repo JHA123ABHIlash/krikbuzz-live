@@ -1,5 +1,7 @@
-// Works with any OpenAI-compatible API (Groq, OpenRouter, Gemini's OpenAI endpoint ...), chosen by env vars.
+// Works with any OpenAI-compatible API; OpenRouter is the configured default.
+
 export const llmEnabled = () => !!process.env.LLM_API_KEY;
+
 
 export async function llm(
   messages: { role: 'system' | 'user'; content: string }[],

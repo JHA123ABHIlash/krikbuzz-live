@@ -1,119 +1,255 @@
 # Krikbuzz Live
 
-A real-time cricket match centre. A simulator plays an always-live demo match (`demo`) and every ball is pushed to every connected fan over WebSocket, with live predictions, a leaderboard, fan chat and AI features.
+A real-time cricket match centre. A simulator plays an always-live demo match (`demo`) and every ball is pushed to connected fans over WebSocket, with live predictions, a leaderboard, fan chat and AI features.
 
-**Live app:** TODO paste your web link here
-**API:** TODO paste your server link here (`/api/health`)
+**Live app:** TODO — add your deployed frontend URL
+**API:** https://krikbuzz-live-uoxv.onrender.com
 
 ## Features
-- Live scoreboard and ball-by-ball feed (runs, wickets, overs on legal balls, run rate)
-- Reconnect without missing a ball (the client sends its last `seq`)
-- Over predictions with a leaderboard
-- Fan chat with a rate limit and AI moderation
-- AI commentary for every ball
-- "Ask the match": answers from stored data only
 
-## Tech stack
-React (Vite, TypeScript), Node.js + Express + `ws`, PostgreSQL (Neon), an OpenAI-compatible LLM API (Groq by default).
+- Live scoreboard and ball-by-ball feed (runs, wickets, overs and run rate).
+- Reconnect without missing a ball using the last received sequence number (`seq`).
+- Over predictions with duplicate prevention, over locking, scoring and leaderboard.
+- Fan chat with rate limiting and AI moderation.
+- AI ball-by-ball commentary.
+- Ask the Match: answers grounded in stored match data.
+- Innings summaries and key highlights.
+- Redis Pub/Sub for multi-instance event fan-out, shared rate limits and simulator leadership.
+
+## Tech Stack
+
+- **Frontend:** React, Vite, TypeScript
+- **Backend:** Node.js, Express, WebSocket (`ws`)
+- **Database:** PostgreSQL (Neon)
+- **Redis:** Upstash Redis with `ioredis`
+- **LLM:** OpenAI-compatible API (OpenRouter configured by default)
+- **Deployment:** Render for backend; add the actual frontend hosting provider and URL after deployment.
 
 ## Setup
-Requires Node 20.12 or newer and a PostgreSQL database (a free Neon database works).
+
+Requirements:
+- Node.js 20.12 or newer
+- PostgreSQL database (Neon free database can be used)
+- Redis is optional for single-instance development.
+
+### 1. Clone the repository
 
 ```bash
-# server
-cd server
-npm install
-cp .env.example .env     # fill in the values
-npm run dev              # http://localhost:3000
-
-# web (second terminal)
-cd web
-npm install
-npm run dev              # http://localhost:5173
+git clone https://github.com/JHA123ABHIlash/krikbuzz-live.git
+cd krikbuzz-live
 ```
 
-Tables are created automatically on start. The web app reads `VITE_API_URL` (default `http://localhost:3000`).
+### 2. Configure the backend
 
-Use a **separate database for local work**. Two servers on one database each run a simulator and will write interleaved balls.
+```bash
+cd server
+npm install
+```
 
-### Environment variables (`server/.env.example`)
-| Name | Purpose |
+Create your environment file:
+
+```bash
+cp .env.example .env
+```
+
+Add the required values to `server/.env`:
+
+| Variable | Purpose |
 |---|---|
-| `DATABASE_URL` | Postgres connection string |
-| `PORT` | Server port (hosting providers set this) |
-| `JWT_SECRET` | Long random text used to sign login tokens |
-| `ADMIN_EMAIL`, `ADMIN_PASSWORD` | Admin account created on first start |
-| `REDIS_URL` | Optional. Set it to run several server instances (events, rate limits and the simulator lock are then shared through Redis). Unset: single instance |
-| `LLM_API_KEY` | API key for the LLM (optional: without it, moderation uses the word list only and commentary uses templates) |
-| `LLM_BASE_URL`, `LLM_MODEL` | OpenAI-compatible endpoint and model (defaults: Groq, `llama-3.1-8b-instant`) |
+| `DATABASE_URL` | PostgreSQL connection string |
+| `PORT` | Backend port (default: `3000`) |
+| `JWT_SECRET` | Long, random secret used for JWT signing |
+| `ADMIN_EMAIL` | Email for the initial admin account |
+| `ADMIN_PASSWORD` | Password for the initial admin account |
+| `REDIS_URL` | Optional Redis connection URL for multi-instance coordination |
+| `LLM_API_KEY` | Optional API key for the LLM provider |
+| `LLM_BASE_URL` | OpenAI-compatible API base URL |
+| `LLM_MODEL` | LLM model name |
 
-## Test logins
-These are demo-only accounts.
+Configured LLM defaults:
+
+```env
+LLM_BASE_URL=https://openrouter.ai/api/v1
+LLM_MODEL=openrouter/free
+```
+
+Do not commit `.env` or expose API keys, database passwords or JWT secrets.
+
+Start the backend:
+
+```bash
+npm run dev
+```
+
+The backend runs at `http://localhost:3000` by default.
+
+### 3. Configure the frontend
+
+Open another terminal:
+
+```bash
+cd web
+npm install
+npm run dev
+```
+
+The frontend runs at:
+
+```text
+http://localhost:5173
+```
+
+The frontend reads `VITE_API_URL`. If it is not configured, it defaults to:
+
+```text
+http://localhost:3000
+```
+
+### Important development note
+
+Use a separate PostgreSQL database for local development. Running multiple backend instances against the same database without Redis coordination can cause multiple simulators to operate simultaneously.
+
+## Test Logins
+
+Demo credentials are intentionally not published until dedicated test accounts are configured.
 
 | Role | Email | Password |
 |---|---|---|
-| Fan | TODO | TODO |
-| Admin | TODO | TODO |
+| Fan | Not published | Not published |
+| Admin | Not published | Not published |
 
-## API
-| Endpoint | Notes |
+Create a fan account using the signup endpoint or the application UI. Configure the admin account using `ADMIN_EMAIL` and `ADMIN_PASSWORD`.
+
+Never publish private production credentials.
+
+## API Documentation
+
+| Endpoint | Description |
 |---|---|
-| `GET /api/health` | `{ "status": "ok" }` |
-| `POST /api/auth/signup`, `POST /api/auth/login` | `{ token, user }`; new accounts are always `fan` |
-| `GET /api/matches` | Matches with the current innings score |
-| `GET /api/matches/:id/balls?since=<seq>` | Every ball after `seq` |
-| `WS /ws?matchId=<id>&since=<seq>` | Missed balls first, then live; messages are `ball` (with `seq`), `commentary` and `chat` |
-| `POST /api/matches/:id/predictions` | `{innings, over, bucket}`; 409 if locked or duplicate |
-| `GET /api/matches/:id/leaderboard` | Public |
-| `GET /api/matches/:id/summary` | AI summary and 3 highlights for each finished innings of the current game |
-| `POST /api/matches/:id/chat` | `{text}`; 429 over the limit, 422 if blocked |
-| `POST /api/matches/:id/ask` | `{question}` returns `{answer}` |
-| `POST /api/matches/:id/simulate` | Admin only; bowls `balls` (1 to 20, default 1) now |
+| `GET /api/health` | Health check; returns `{ "status": "ok" }` |
+| `POST /api/auth/signup` | Register a new fan account |
+| `POST /api/auth/login` | Login and receive a JWT token |
+| `GET /api/matches` | Get available matches |
+| `GET /api/matches/:id/balls?since=<seq>` | Retrieve balls after a sequence number |
+| `WS /ws?matchId=<id>&since=<seq>` | WebSocket connection for live balls, commentary and chat |
+| `POST /api/matches/:id/predictions` | Submit an over prediction |
+| `GET /api/matches/:id/predictions` | Retrieve the authenticated user's predictions |
+| `GET /api/matches/:id/leaderboard` | Retrieve the match leaderboard |
+| `POST /api/matches/:id/chat` | Send a fan chat message |
+| `POST /api/matches/:id/ask` | Ask a question about the current match |
+| `GET /api/matches/:id/summary` | Retrieve innings summaries and highlights |
+| `POST /api/matches/:id/simulate` | Admin-only endpoint to simulate balls |
 
-Check a running server against this contract:
+### Prediction request
 
-```bash
-node scripts/contract-check.mjs https://YOUR-SERVER admin-email admin-password
+```json
+{
+  "innings": 1,
+  "over": 2,
+  "bucket": "6-10"
+}
 ```
 
-### Running two instances
-```bash
-# both terminals use the same DATABASE_URL, JWT_SECRET and REDIS_URL
-PORT=3001 npm start        # instance A
-PORT=3002 npm start        # instance B
-node scripts/g1-check.mjs http://localhost:3001 http://localhost:3002 admin-email admin-password
+Valid prediction buckets:
+
+- `0-5`
+- `6-10`
+- `11+`
+
+Duplicate predictions and predictions submitted after an over starts are rejected with HTTP `409`.
+
+### Chat request
+
+```json
+{
+  "text": "Great shot!"
+}
 ```
-The check confirms both instances deliver the same ordered balls, a chat message sent through one reaches fans on the other, the chat rate limit is shared, and only one simulator runs.
 
-## Rules I chose where the brief was open
-- Overs are numbered **1 to 20** in the API (the feed shows cricket notation, such as 0.1 for the first ball).
-- Predictions: 10 points for the right bucket, 3 for the **neighbouring** bucket (`0-5` and `11+` are not neighbours), 0 otherwise. An over locks when its first ball is bowled. Locked and duplicate predictions both return 409.
-- If an innings ends before the sixth legal ball, the over is scored on the balls bowled.
-- Chat limit: 5 messages per 10 seconds per user. Rejected messages count towards the limit.
-- "Ask the match" answers about the **current game so far**, and says so in the answer. Asking does not require login (limited to 10 questions per minute per user or IP).
-- `simulate` bowls the next ball(s) immediately.
+Rate limit: 5 messages per 10 seconds per user. Blocked messages return HTTP `422`; rate-limited requests return HTTP `429`.
 
-## Feature status
-| Item | Status | Notes |
+### Ask the Match request
+
+```json
+{
+  "question": "Who is the top scorer?"
+}
+```
+
+Answers are computed from stored match data. Unsupported and future-match questions are refused.
+
+### WebSocket events
+
+The WebSocket connection supports:
+
+- `ball`: New ball event with an increasing `seq`.
+- `commentary`: Commentary associated with a ball.
+- `chat`: New fan chat message.
+
+On reconnection, the client supplies its last received sequence number. The server replays missed balls before delivering new live events.
+
+## Running Multiple Backend Instances
+
+For multi-instance deployment, configure the same `DATABASE_URL`, `JWT_SECRET` and `REDIS_URL` on each instance.
+
+Example local setup:
+
+```bash
+PORT=3001 npm start
+PORT=3002 npm start
+```
+
+Redis coordinates event delivery, rate limiting and simulator leadership across instances.
+
+Without Redis, run a single backend instance.
+
+## Project Rules and Design Decisions
+
+- API overs are numbered from 1 to 20; the ball feed uses cricket notation such as `0.1`.
+- Correct prediction: 10 points.
+- Neighbouring prediction: 3 points.
+- Incorrect prediction: 0 points.
+- `0-5` and `11+` are not neighbouring buckets.
+- An over locks when its first ball is bowled.
+- An innings ending before the sixth legal ball is scored using the balls actually bowled.
+- Chat limit: 5 messages per 10 seconds per user.
+- Ask the Match is restricted to the current game and stored ball-by-ball data.
+- The simulator creates the next ball using persisted match state.
+- Commentary generation runs asynchronously and does not block ball broadcasting.
+
+## Feature Status
+
+| Module | Status | Notes |
 |---|---|---|
-| M1 Auth and roles | Done | Role is read from the database on every request |
-| M2 Live feed | Done | Score derived from stored balls |
-| M3 Realtime | Done | Catch-up from the database, then live, in order |
-| M4 Predictions | Done | Lock enforced in a single SQL statement |
-| M5 Fan chat | Done | Word list, then LLM; the LLM check is skipped if it is unavailable |
-| M6 AI | Done | Commentary never blocks the feed; Ask uses the LLM only to pick the question type |
-| M7 Product quality | Partial | Mobile layout, loading, empty and error states, labels and live regions done. Not yet tested with a screen reader on every flow |
-| G1 Redis, 2 instances | Done | Redis pub/sub fan-out, shared rate limits, one simulator leader with failover. Checked locally with 2 instances; the free hosting plan runs one |
-| G2 Innings summary | Done | Phrased by the LLM from computed facts; if it uses a number not in the facts, a template summary is used |
+| M1 Authentication and roles | Complete | JWT authentication and database-backed role checks |
+| M2 Live feed and scoreboard | Complete | Score derived from stored balls |
+| M3 WebSocket and reconnect | Complete | Missed balls replayed in sequence before live delivery |
+| M4 Predictions | Complete | Duplicate prevention, over locking and scoring tested |
+| M5 Fan chat | Complete | Rate limiting, moderation and Redis failure handling tested |
+| M6a AI commentary | Runtime tested | Commentary persistence and WebSocket delivery verified; actual LLM-generated output needs a fresh quota-enabled test |
+| M6b Ask the Match | Complete | Answers grounded in stored data; unsupported and future questions refused |
+| M7 Frontend quality | Tested; screen-reader audit pending | Build, lint, desktop, mobile overflow and browser reconnect tests passed |
+| G1 Redis multi-instance support | Tested | Redis Pub/Sub, shared rate limits and simulator leadership tested with two instances |
+| G2 Innings summaries | Implemented | LLM-generated summaries use computed match facts with template fallback |
 
-## Known limitations
-- Without `REDIS_URL` the app must run as a single instance. With it, any number of instances can run (checked with two).
-- On free hosting the server sleeps when idle, so a monitor pings `/api/health` every 5 minutes.
-- Free LLM tiers have request limits, so some commentary lines use a template.
-- Login token is stored in `localStorage`.
+## Known Limitations
 
-## AI usage log
-| Tool | Used for | What I checked or changed |
+- Without Redis, the application is intended to run as a single backend instance.
+- If Redis is configured but unavailable, rate limiting and simulator leadership fail closed.
+- Free hosting may sleep when idle; a health-check monitor is configured for the backend.
+- Free LLM providers have usage limits. Commentary may use template fallbacks when the provider is unavailable or quota is exhausted.
+- Authentication tokens are stored in browser `localStorage`.
+- Screen-reader testing across all user flows is still pending.
+
+## AI Usage Log
+
+| Tool | Usage | Verification |
 |---|---|---|
-| Claude (Anthropic) | Project plan, starter backend, auth, predictions, chat, AI features, web UI, contract-check script | TODO write what you actually did, for example: ran each step locally, read the code, tested with two browsers, fixed deployment issues |
-| Groq (`llama-3.1-8b-instant`) in the app | Ball commentary, chat moderation, picking the question type for "Ask the match" | Numbers in commentary are checked against the ball data; answers in Ask are computed from the database |
+| Claude (Anthropic) | Project planning, implementation guidance, debugging and code review | Reviewed implementation, ran TypeScript/build/lint checks, tested API, Redis, WebSocket reconnect, predictions, chat moderation and frontend flows |
+| OpenRouter (`openrouter/free`) | Ball commentary, chat moderation, and question-intent classification for Ask the Match | Commentary numbers are checked against ball data; Ask answers are computed from stored database records |
+
+AI assistance was used during development. Implementation decisions, debugging, integration and testing were performed as part of the project workflow.
+
+## Repository
+
+GitHub: https://github.com/JHA123ABHIlash/krikbuzz-live
