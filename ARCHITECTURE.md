@@ -29,7 +29,8 @@ With `REDIS_URL` set, every instance behaves the same and no instance is special
 - **One simulator:** the instance holding a renewable Redis key runs the timer. If it stops, the key expires (8 seconds) and another instance takes over. The admin `simulate` endpoint works on any instance.
 - **Safe bowling:** each ball is created inside a database transaction holding an advisory lock, so two instances can never write the same `seq`.
 - **Shared rate limits:** chat and ask limits are counted in Redis (atomic sliding window).
-- **Without Redis:** everything runs in-process exactly as before. If Redis fails at runtime, publishing falls back to the local instance and rate limits to memory.
+- **Without Redis:** single-instance mode. Rate limits are counted in memory and WebSocket delivery is local.
+- **Redis outage at runtime (fails open):** Redis commands fail immediately instead of waiting (no offline queue, 1.5 second timeout), so the feed and API keep their normal speed. Rate limits count in memory per instance. Balls and events are delivered to the fans of the instance that produced them. Every instance runs the simulator timer, so with two instances balls arrive about twice as fast until Redis returns (the database lock keeps the data correct). Chat and commentary events do not cross between instances, while a missed ball is filled from the database when the next ball arrives. When Redis returns, the subscriber reconnects on its own. Checked by stopping and restarting a local Redis during a live run.
 
 ## Reconnecting without missing a ball
 A client connects with `since=<last seq>`. The hub registers the client **before** reading the database and holds back live balls. It then sends every stored ball after `since`, flushes the held-back live balls (skipping any seq already sent) and switches to live. Order is always increasing `seq`, with no gaps.
@@ -59,9 +60,9 @@ A client connects with `since=<last seq>`. The hub registers the client **before
 | Choice | Why | Cost |
 |---|---|---|
 | Redis optional | The app also runs with no extra service | Without `REDIS_URL` only one instance is safe |
-| Rate limits fall back to memory if Redis is unavailable | Chat keeps working | Limits are per instance while Redis is down |
+| Redis failure handling: fail open | The match, chat and API keep running during a Redis outage | While Redis is down: limits are per instance, a second instance also bowls (faster balls), and chat does not cross between instances. A fail-closed design would stop all of this instead |
 | Moderation fails open | Chat keeps working when the LLM is down | Subtle abuse can pass while only the word list is active |
 | Scoring query runs after every ball | Always up to date, easy to reason about | Scans unscored predictions each time; would need an index or a per-over trigger at large scale |
-| Free hosting plus a health-check monitor | No cost | The server sleeps without traffic, and the first request after a long idle takes about a minute |
+| Free hosting plus a health-check monitor | No cost | On Render's free instance type the service spins down after about 15 minutes without inbound traffic (per Render's documentation), which would stop the simulator. A monitor pinging `/api/health` every 5 minutes prevents this; the first request after a spin-down takes about a minute. Not needed on a paid plan |
 | Token in `localStorage` | Simple client | Exposed if a cross-site scripting bug ever appears. React escapes chat text, which is the main defence here |
 | LLM routing for Ask rather than free-form answers | Never invents numbers | Fewer question types than a free-form model could handle |
