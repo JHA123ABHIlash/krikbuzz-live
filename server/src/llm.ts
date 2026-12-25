@@ -15,7 +15,20 @@ export async function llm(
     }),
     signal: AbortSignal.timeout(opts.timeoutMs ?? 4000),
   });
-  if (!res.ok) throw new Error(`LLM returned ${res.status}`);
+  // if (!res.ok) throw new Error(`LLM returned ${res.status}`);
+  if (!res.ok) {
+  const errorBody = await res.text();
+
+  console.error("LLM provider error:", {
+    status: res.status,
+    retryAfter: res.headers.get("retry-after"),
+    body: errorBody.slice(0, 1500)
+  });
+
+  throw new Error(`LLM returned ${res.status}`);
+}
+
+
   const data = await res.json();
   return String(data.choices?.[0]?.message?.content ?? '').trim();
 }
