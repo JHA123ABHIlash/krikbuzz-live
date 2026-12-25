@@ -4,9 +4,8 @@ A real-time cricket match centre. A simulator plays an always-live demo match (`
 
 ## Live Demo
 
-- **Frontend:** https://web-mu-blond-89.vercel.app/
-- **Backend API:** https://krikbuzz-live-uoxv.onrender.com
-- **Health Check:** https://krikbuzz-live-uoxv.onrender.com/api/health
+
+**Live App:** https://web-mu-blond-89.vercel.app/
 
 
 ## Features
@@ -27,7 +26,8 @@ A real-time cricket match centre. A simulator plays an always-live demo match (`
 - **Database:** PostgreSQL (Neon)
 - **Redis:** Upstash Redis with `ioredis`
 - **LLM:** OpenAI-compatible API (OpenRouter configured by default)
-- **Deployment:** Render for backend; add the actual frontend hosting provider and URL after deployment.
+- - **Deployment:** Vercel for frontend; Render for backend.
+
 
 ## Setup
 
