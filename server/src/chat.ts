@@ -27,7 +27,28 @@ const norm = (t: string) => t.toLowerCase()
   .replace(/(.)\1+/g, '$1');
 const badNorm = BAD.map(w => ({ w: norm(w), long: w.length >= 5 || w === 'fuck' || w === 'shit' }));
 
+/** Censored spellings such as "f**k" or "sh*t": a * can stand for any letter (at least two real letters must match). */
+function censoredHit(text: string): boolean {
+  return text.toLowerCase().split(/\s+/).some(tok => {
+    const t = tok.replace(/[^a-z*]/g, '');
+    if (!t.includes('*')) return false;
+    return BAD.some(w => {
+      for (let i = 0; i + w.length <= t.length; i++) {
+        let real = 0, ok = true;
+        for (let j = 0; j < w.length && ok; j++) {
+          const ch = t[i + j];
+          if (ch === '*') continue;
+          if (ch === w[j]) real++; else ok = false;
+        }
+        if (ok && real >= 2) return true;
+      }
+      return false;
+    });
+  });
+}
+
 function hasBadWord(text: string): boolean {
+  if (censoredHit(text)) return true;
   const n = norm(text);
   return badNorm.some(({ w, long }) => (long ? n.includes(w) : new RegExp(`\\b${w}\\b`).test(n)));
 }

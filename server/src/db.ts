@@ -1,6 +1,8 @@
 import pg from 'pg';
 
 export const db = new pg.Pool({ connectionString: process.env.DATABASE_URL });
+// Neon and other hosts close idle connections; without this handler that event would crash the server.
+db.on('error', err => console.error('database pool:', err.message));
 
 export async function migrate() {
   await db.query(`
@@ -23,6 +25,7 @@ export async function migrate() {
     );
     ALTER TABLE balls
 ADD COLUMN IF NOT EXISTS created_at TIMESTAMPTZ NOT NULL DEFAULT NOW();
+    CREATE INDEX IF NOT EXISTS balls_game_idx ON balls (match_id, game_no, innings, over_no, seq);
     INSERT INTO matches VALUES ('demo', 'Mumbai Mavericks', 'Pune Panthers') ON CONFLICT DO NOTHING;
   `);
 }

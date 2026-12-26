@@ -29,7 +29,8 @@ app.get('/api/matches', async (_req, res) => {
         COUNT(*) FILTER (WHERE extra_type IS NULL)::int AS legal_balls,
         MIN(seq) - 1 AS since
       FROM balls WHERE match_id = m.id
-      GROUP BY game_no, innings ORDER BY game_no DESC, innings DESC LIMIT 1
+        AND game_no = (SELECT game_no FROM balls WHERE match_id = m.id ORDER BY seq DESC LIMIT 1)
+      GROUP BY game_no, innings ORDER BY innings DESC LIMIT 1
     ) s ON true`);
   res.json({ matches: rows });
 });
@@ -53,6 +54,13 @@ app.post('/api/matches/:id/simulate', requireAuth, requireAdmin, async (req, res
   const balls = [];
   for (let i = 0; i < n; i++) balls.push(await bowlOne());
   res.json({ balls });
+});
+
+// last resort for errors thrown inside routes: always answer with JSON
+app.use((err: Error & { type?: string }, _req: express.Request, res: express.Response, _next: express.NextFunction) => {
+  if (err.type === 'entity.parse.failed') { res.status(400).json({ error: 'Invalid JSON body' }); return; }
+  console.error('unhandled error:', err);
+  res.status(500).json({ error: 'Internal server error' });
 });
 
 await migrate();

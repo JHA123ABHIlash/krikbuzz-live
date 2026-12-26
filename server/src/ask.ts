@@ -143,7 +143,15 @@ askRouter.post('/:id/ask', optionalAuth, async (req, res) => {
   if (!question || question.length > 300) { res.status(400).json({ error: 'question must be 1 to 300 characters' }); return; }
 
   const key = res.locals.user ? `u${res.locals.user.id}` : `ip${req.ip}`;
-  if (await hit(`ask:${key}`, 10, 60_000)) { res.status(429).json({ error: 'Too many questions. Try again in a minute.' }); return; }
+  let wait: number;
+  try {
+    wait = await hit(`ask:${key}`, 10, 60_000);
+  } catch (err) {
+    console.error('ask rate limiter unavailable:', err);
+    res.status(503).json({ error: 'Ask is temporarily unavailable. Please try again later.' });
+    return;
+  }
+  if (wait) { res.status(429).json({ error: 'Too many questions. Try again in a minute.' }); return; }
 
   const { rows: [match] } = await db.query('SELECT team_a, team_b FROM matches WHERE id = $1', [matchId]);
   if (!match) { res.status(404).json({ error: 'Match not found' }); return; }

@@ -91,7 +91,7 @@ export async function scoreOvers(matchId?: string) {
       WHEN s.over_runs <= 5
         THEN CASE p.bucket WHEN '0-5' THEN 10 WHEN '6-10' THEN 3 ELSE 0 END
       WHEN s.over_runs <= 10
-        THEN CASE p.bucket WHEN '6-10' THEN 10 WHEN '0-5' THEN 3 ELSE 0 END
+        THEN CASE p.bucket WHEN '6-10' THEN 10 WHEN '0-5' THEN 3 WHEN '11+' THEN 3 ELSE 0 END
       ELSE
         CASE p.bucket WHEN '11+' THEN 10 WHEN '6-10' THEN 3 ELSE 0 END
     END
