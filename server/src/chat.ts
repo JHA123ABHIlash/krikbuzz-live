@@ -19,7 +19,7 @@ const WINDOW_MS = 10_000, MAX_MSGS = 5;
 
 // ---- moderation: fast word list first, then the LLM for everything else
 const BAD = ['fuck', 'shit', 'bitch', 'bastard', 'asshole', 'dick', 'cunt', 'slut', 'whore',
-  'madarchod', 'behenchod', 'bhenchod', 'chutiya', 'gandu', 'harami', 'randi'];
+  'madarchod','madharchod','lore','chut','teri behen ke', 'behenchod', 'bhenchod', 'chutiya', 'gandu', 'harami', 'randi'];
 const norm = (t: string) => t.toLowerCase()
   .replace(/[@4]/g, 'a').replace(/[1!|]/g, 'i').replace(/0/g, 'o').replace(/\$/g, 's').replace(/3/g, 'e')
   .replace(/[^a-z\s]/g, '')
